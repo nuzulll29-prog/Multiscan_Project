@@ -137,7 +137,7 @@
 <script>
 // ====== KONFIGURASI (wajib diisi) ======
 const WORKER_URL = "https://hana-multiscan.nuzulll-29.workers.dev"; // tanpa / di akhir
-const SCAN_URL   = "https://hanamemoria.pages.dev/index.html"; // halaman scan pembeli
+const SCAN_URL   = "https://hanamemoria.my.id/index.html"; // halaman scan pembeli
 // =======================================
 
 const UPLOAD_CONCURRENCY = 3;  // jumlah file yang diunggah bersamaan
@@ -159,8 +159,32 @@ let busy = false;
 // ---------- UI dasar ----------
 $("pw").value = sessionStorage.getItem("hm_pw") || "";
 $("pw").addEventListener("input", () => sessionStorage.setItem("hm_pw", $("pw").value));
-$("genBtn").addEventListener("click", () => {
-  $("order").value = "HM" + Date.now().toString(36).toUpperCase().slice(-5);
+// Apakah kode order sudah dipakai? null = tidak bisa diperiksa (jaringan / Worker belum diisi)
+async function orderUsage(order) {
+  if (WORKER_URL.includes("GANTI-DENGAN")) return null;
+  try {
+    const st = await api("/status?order=" + encodeURIComponent(order));
+    return { used: st.photos > 0 || st.videos > 0 || !!st.ready, photos: st.photos, videos: st.videos, ready: !!st.ready };
+  } catch (_) { return null; }
+}
+function randomCode() {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // tanpa O, I, 0, 1 supaya tidak membingungkan
+  const b = new Uint8Array(6);
+  (window.crypto || window.msCrypto).getRandomValues(b);
+  return "HM" + Array.from(b, (x) => abc[x % abc.length]).join("");
+}
+$("genBtn").addEventListener("click", async () => {
+  const btn = $("genBtn");
+  btn.disabled = true;
+  try {
+    let code = randomCode();
+    for (let i = 0; i < 8; i++) {                 // cari kode yang belum terpakai
+      const u = await orderUsage(code);
+      if (!u || !u.used) break;                   // kosong, atau tidak bisa diperiksa: pakai saja
+      code = randomCode();
+    }
+    $("order").value = code;
+  } finally { btn.disabled = false; }
 });
 $("count").addEventListener("change", () => { resizeSlots(); renderSlots(); });
 
@@ -616,6 +640,16 @@ $("goBtn").addEventListener("click", async () => {
   if (missingPhoto !== -1) { alert(`Foto nomor ${missingPhoto + 1} belum dipilih.`); return; }
   const missingVideo = slots.filter((s) => !s.video).length;
   if (missingVideo && !confirm(`${missingVideo} video belum dipilih. Lanjut tanpa video itu?`)) return;
+  // kode yang sudah dipakai akan tertimpa: minta konfirmasi dulu
+  $("goBtn").disabled = true;
+  const use = await orderUsage(order);
+  $("goBtn").disabled = false;
+  if (use === null) {
+    if (!confirm("Tidak bisa memeriksa apakah kode " + order + " sudah dipakai. Lanjut upload?")) return;
+  } else if (use.used) {
+    const info = `${use.photos} foto, ${use.videos} video` + (use.ready ? ", AR sudah siap" : "");
+    if (!confirm(`Kode "${order}" SUDAH DIPAKAI (${info}).\n\nLanjut berarti MENIMPA order itu. Tekan Batal untuk mengganti kode.`)) return;
+  }
   if (!confirm(`Upload ${slots.length} pasangan foto dan video? Pastikan foto dan video di tiap baris sudah cocok (cek pratinjaunya).`)) return;
 
   pollToken++;
