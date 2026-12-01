@@ -206,6 +206,11 @@ const MON = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus",
 let INK = "#2b2030";
 const p2 = (n) => String(n).padStart(2, "0");
 let tpl = "A", items = [], qrCv = null, qrFor = "";
+let adjI = 0; // foto yang sedang diatur (dipakai buildAdj, jadi harus ada sebelum buildItems pertama)
+// dipakai renderer template C; harus ada sebelum setTpl pertama (mis. link ?t=C)
+const FUN = '"Fredoka",system-ui,sans-serif', FUNS = '"Pacifico","Segoe Script",cursive';
+let THEMES = { C: [] };
+const BG = {};
 
 const count = () => tpl === "C" ? 13 : Math.min(24, Math.max(1, parseInt($("n").value, 10) || 1));
 const YEARS = [2015, 2017, 2018, 2019, 2021], LABELS = ["Met & fell in love", "Engaged", "Married", "It's a boy", "Baby girl"];
@@ -1022,9 +1027,6 @@ if (CUST) {
 }
 
 // ================= Template C: 12 bulan bayi, tema bergambar (latar + posisi dari themes.json) =================
-const FUN = '"Fredoka",system-ui,sans-serif', FUNS = '"Pacifico","Segoe Script",cursive';
-let THEMES = { C: [] };
-const BG = {};
 function fillThemes() {
   const sel = $("theme"), cur = sel.value;
   sel.innerHTML = (THEMES.C || []).map((t) => `<option value="${t.id}">${t.nama}</option>`).join("");
@@ -1120,7 +1122,6 @@ function syncTitleCtl() {
 ["tsz", "ssz", "labdy"].forEach((id) => $(id).addEventListener("input", () => { syncTitleCtl(); draw(); }));
 
 // ----- atur foto: perbesar & geser per foto -----
-let adjI = 0;
 function buildAdj() {
   const sel = $("adjSel");
   if (!sel) return;
