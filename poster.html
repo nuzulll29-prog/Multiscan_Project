@@ -287,45 +287,14 @@ function pick(i) {
 
 // ---------- alat gambar ----------
 const COVERLOG = new Map(); // img -> ukuran bidang yang diisi foto (rasio = rasio frame di poster)
-// Foto PNG/WebP dengan pinggir transparan (mis. hasil edit aplikasi lain) meninggalkan celah kosong di kotak.
-// Pinggir yang transparan dipangkas dulu, lalu foto diisikan ke kotak dari bagian yang benar-benar berisi.
-const TRIM = new WeakMap();
-function trimBox(img) {
-  try {
-    const iw = img.width, ih = img.height;
-    if (!iw || !ih) return null;
-    const k = Math.min(1, 240 / Math.max(iw, ih));
-    const w = Math.max(2, Math.round(iw * k)), h = Math.max(2, Math.round(ih * k));
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
-    const g = c.getContext("2d", { willReadFrequently: true });
-    g.drawImage(img, 0, 0, w, h);
-    const d = g.getImageData(0, 0, w, h).data;
-    const row = (y) => { let n = 0; for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 245) n++; return n / w; };
-    let y0 = 0, y1 = h - 1, x0 = 0, x1 = w - 1;
-    while (y0 < y1 && row(y0) < 0.5) y0++;           // baris yang separuh lebih transparan = pinggir kosong
-    while (y1 > y0 && row(y1) < 0.5) y1--;
-    const col = (x) => { let n = 0; for (let y = y0; y <= y1; y++) if (d[(y * w + x) * 4 + 3] > 245) n++; return n / (y1 - y0 + 1); };
-    while (x0 < x1 && col(x0) < 0.5) x0++;           // kolom dihitung hanya pada baris yang berisi
-    while (x1 > x0 && col(x1) < 0.5) x1--;
-    if (y0 === 0 && x0 === 0 && y1 === h - 1 && x1 === w - 1) return null;   // tidak ada pinggir transparan
-    const sx = iw / w, sy = ih / h, m = 1;                                      // m: buang 1 px tepi yang pudar
-    const bx = Math.ceil((x0 + (x0 ? m : 0)) * sx), by = Math.ceil((y0 + (y0 ? m : 0)) * sy);
-    const bw = Math.floor((x1 + 1 - (x1 < w - 1 ? m : 0)) * sx) - bx, bh = Math.floor((y1 + 1 - (y1 < h - 1 ? m : 0)) * sy) - by;
-    if (bw < iw * 0.3 || bh < ih * 0.3) return null;                            // hasil tidak masuk akal: abaikan
-    return { x: bx, y: by, w: bw, h: bh };
-  } catch (_) { return null; }
-}
 function cover(g, img, x, y, w, h, o) {
   const tf = g.getTransform();
   COVERLOG.set(img, { w: w * Math.hypot(tf.a, tf.b), h: h * Math.hypot(tf.c, tf.d), cw: g.canvas.width, ch: g.canvas.height });
-  let t = TRIM.get(img);
-  if (t === undefined) { t = trimBox(img); TRIM.set(img, t); }
-  const ox = t ? t.x : 0, oy = t ? t.y : 0, iw = t ? t.w : img.width, ih = t ? t.h : img.height;
   // o = item: zm (perbesar 1..3), px/py (geser -1..1; positif = foto bergeser ke kanan / ke bawah)
   const z = Math.min(3, Math.max(1, (o && +o.zm) || 1));
   const cl = (v) => Math.max(-1, Math.min(1, +v || 0));
-  const r = Math.max(w / iw, h / ih) * z, sw = w / r, sh = h / r;
-  const sx = ox + ((iw - sw) / 2) * (1 - cl(o && o.px)), sy = oy + ((ih - sh) / 2) * (1 - cl(o && o.py));
+  const r = Math.max(w / img.width, h / img.height) * z, sw = w / r, sh = h / r;
+  const sx = ((img.width - sw) / 2) * (1 - cl(o && o.px)), sy = ((img.height - sh) / 2) * (1 - cl(o && o.py));
   g.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 function fitText(g, t, maxW, size, fam, wt) {
@@ -1099,7 +1068,11 @@ function layoutC(g, top) {
   const T = themeC();
   if (!T) return;
   const k = W / T.w, im = bgOf(T), ok = im.complete && im.naturalWidth, ext = 36;
-  T.slots.forEach(([x, y, w, h], i) => {
+  // Urutan gambar dari atas ke bawah: pita tiap kotak ditempel dari latar setinggi 90 px dan menimpa bagian atas kotak di bawahnya,
+  // jadi kotak yang lebih bawah harus digambar sesudahnya agar fotonya menutupi tumpang tindih itu.
+  const order = T.slots.map((_, i) => i).sort((a, b) => T.slots[a][1] - T.slots[b][1] || a - b);
+  order.forEach((i) => {
+    const [x, y, w, h] = T.slots[i];
     const it = items[i];
     if (!it) return;
     if (it.img) {
