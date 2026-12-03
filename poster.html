@@ -8,7 +8,7 @@
 <script src="config.js"></script>
 <script src="tema-bayi.js"></script>
 <script src="themes.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="qrcode.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600&family=Playfair+Display:wght@700&family=Dancing+Script:wght@700&family=Great+Vibes&family=Lobster&family=Caveat:wght@700&family=Baloo+2:wght@700&family=Pacifico&display=swap" rel="stylesheet">
@@ -776,11 +776,28 @@ function draw() {
   raf = requestAnimationFrame(() => render($("cv").getContext("2d"), 1));
 }
 
+let qrLoading = false;
+function loadQrLib() {            // cadangan bila qrcode.min.js lokal tidak termuat
+  if (qrLoading) return;
+  qrLoading = true;
+  const urls = ["https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js", "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"];
+  const next = () => {
+    const u = urls.shift();
+    if (!u) return;
+    const sc = document.createElement("script");
+    sc.src = u;
+    sc.onload = () => { if (window.QRCode) { qrFor = ""; makeQR(); } else next(); };
+    sc.onerror = next;
+    document.head.appendChild(sc);
+  };
+  next();
+}
 function makeQR() {
   const link = $("link").value.trim();
-  if (link === qrFor) return;
+  if (link === qrFor && (qrCv || !link || !window.QRCode)) { if (link && !window.QRCode) loadQrLib(); return; }
   qrFor = link;
   qrCv = null;
+  if (link && !window.QRCode) loadQrLib();
   if (link && window.QRCode) {
     const d = document.createElement("div");
     new QRCode(d, { text: link, width: 256, height: 256, correctLevel: QRCode.CorrectLevel.M });
@@ -835,6 +852,8 @@ $("qrOver").addEventListener("change", gVisible);
 const TPLNAME = { A: "galeri", B: "linimasa", C: "bayi", D: "polos" };
 async function renderPng() {
   try { await gLoad(); } catch (_) {}
+  makeQR();
+  if ($("link").value.trim() && !qrCv) throw new Error("QR belum terbentuk (pustaka QR belum termuat). Tunggu sebentar atau muat ulang halaman, lalu coba lagi.");
   const S = +$("q").value, c = document.createElement("canvas");
   c.width = PWd * S; c.height = PHd * S;
   COVERLOG.clear();
