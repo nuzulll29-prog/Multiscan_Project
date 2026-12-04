@@ -48,7 +48,7 @@
 <body>
 
 <h1>Template Poster AR</h1>
-<p id="ver" style="margin:-8px 0 10px;font-size:.7rem;opacity:.45">v14</p>
+<p id="ver" style="margin:-8px 0 10px;font-size:.7rem;opacity:.45">v15</p>
 
 <div class="card">
   <div class="tabs">
@@ -208,6 +208,7 @@ const MON = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus",
 let INK = "#2b2030";
 const p2 = (n) => String(n).padStart(2, "0");
 let tpl = "A", items = [], qrCv = null, qrFor = "";
+const BLOBS = new WeakMap(); // item -> file/blob sumber fotonya, untuk memuat ulang bitmap bila gagal tergambar
 let adjI = 0; // foto yang sedang diatur (dipakai buildAdj, jadi harus ada sebelum buildItems pertama)
 // dipakai renderer template C; harus ada sebelum setTpl pertama (mis. link ?t=C)
 const FUN = '"Fredoka",system-ui,sans-serif', FUNS = '"Pacifico","Segoe Script",cursive';
@@ -276,7 +277,7 @@ function pick(i) {
       const t = document.createElement("canvas");
       t.width = t.height = 128;
       cover(t.getContext("2d"), bmp, 0, 0, 128, 128);
-      items[i].img = bmp; items[i].zm = 1; items[i].px = 0; items[i].py = 0;
+      items[i].img = bmp; items[i].zm = 1; items[i].px = 0; items[i].py = 0; BLOBS.set(items[i], file);
       items[i].url = t.toDataURL("image/jpeg", 0.8);
       buildItems();
       draw();
@@ -852,14 +853,61 @@ $("tD").onclick = () => setTpl("D");
 ["ps", "po", "qrOver"].forEach((id) => $(id).addEventListener("change", applyPage));
 $("qrOver").addEventListener("change", gVisible);
 const TPLNAME = { A: "galeri", B: "linimasa", C: "bayi", D: "polos" };
+// Desain 12 bulan: periksa tiap kotak yang punya foto benar-benar terisi (bukan sekadar warna latar kotak kosong)
+function missingPhotos(c, S) {
+  if (tpl !== "C") return [];
+  const T = themeC();
+  if (!T) return [];
+  const bg = bgOf(T);
+  if (!(bg.complete && bg.naturalWidth)) return [];
+  const k = W / T.w, g = c.getContext("2d");
+  const ref = document.createElement("canvas"); ref.width = T.w; ref.height = T.h;
+  const rg = ref.getContext("2d", { willReadFrequently: true });
+  rg.drawImage(bg, 0, 0, T.w, T.h);
+  const bad = [];
+  T.slots.forEach(([x, y, w, h], i) => {
+    const it = items[i];
+    if (!it || !it.img) return;
+    const X0 = Math.round((PX + (x + w * 0.1) * k) * S), Y0 = Math.round((PY + (y + h * 0.08) * k) * S);
+    const RW = Math.max(6, Math.round(w * 0.8 * k * S)), RH = Math.max(4, Math.round(h * 0.7 * k * S));
+    const rx = Math.round(x + w * 0.1), ry = Math.round(y + h * 0.08), rw = Math.max(6, Math.round(w * 0.8)), rh = Math.max(4, Math.round(h * 0.7));
+    const fin = g.getImageData(X0, Y0, RW, RH).data, rf = rg.getImageData(rx, ry, rw, rh).data;
+    let diff = 0;
+    for (let a = 0; a < 6; a++) for (let b = 0; b < 4; b++) {
+      const p = (Math.floor(((b + 0.5) / 4) * RH) * RW + Math.floor(((a + 0.5) / 6) * RW)) * 4;
+      const q = (Math.floor(((b + 0.5) / 4) * rh) * rw + Math.floor(((a + 0.5) / 6) * rw)) * 4;
+      if (Math.abs(fin[p] - rf[q]) + Math.abs(fin[p + 1] - rf[q + 1]) + Math.abs(fin[p + 2] - rf[q + 2]) > 30) diff++;
+    }
+    if (diff < 3) bad.push(i);   // hampir semua titik sama dengan latar kosong: foto tidak tergambar
+  });
+  ref.width = ref.height = 0;
+  return bad;
+}
+let SKIP_PHOTO_CHECK = false;
 async function renderPng() {
   try { await gLoad(); } catch (_) {}
   makeQR();
   if ($("link").value.trim() && !qrCv) throw new Error("QR belum terbentuk (pustaka QR belum termuat). Tunggu sebentar atau muat ulang halaman, lalu coba lagi.");
-  const S = +$("q").value, c = document.createElement("canvas");
-  c.width = PWd * S; c.height = PHd * S;
-  COVERLOG.clear();
-  render(c.getContext("2d"), S);
+  const S = +$("q").value;
+  let c = null, bad = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (c) c.width = c.height = 0;                       // lepaskan memori kanvas percobaan sebelumnya
+    c = document.createElement("canvas");
+    c.width = PWd * S; c.height = PHd * S;
+    COVERLOG.clear();
+    render(c.getContext("2d"), S);
+    bad = SKIP_PHOTO_CHECK ? [] : missingPhotos(c, S);
+    if (!bad.length) break;
+    for (const i of bad) {                               // muat ulang bitmap foto yang gagal tergambar dari sumbernya
+      const src = BLOBS.get(items[i]);
+      if (src) { try { items[i].img = await createImageBitmap(src); } catch (_) {} }
+    }
+  }
+  if (bad.length) {
+    SKIP_PHOTO_CHECK = true;                             // Simpan berikutnya dilewatkan tanpa pemeriksaan
+    throw new Error("Foto " + bad.map((i) => i + 1).join(", ") + " tidak tergambar di poster (memori HP mungkin penuh). Coba pilih kualitas 1200 × 1800 atau muat ulang halaman. Tekan Simpan sekali lagi kalau tetap ingin menyimpan.");
+  }
+  SKIP_PHOTO_CHECK = false;
   return new Promise((ok) => c.toBlob(ok, "image/png"));
 }
 // nama file = template (+ tema untuk 12 bulan bayi) + ID pesanan
@@ -964,6 +1012,7 @@ async function loadOrder(order) {
     t.width = t.height = 128;
     cover(t.getContext("2d"), bmp, 0, 0, 128, 128);
     Object.assign(items[k], { img: bmp, url: t.toDataURL("image/jpeg", .8) });
+    BLOBS.set(items[k], blobs[k]);
   }
   ORDER_IMG = n === 1 ? items[0].img : null; ORDER_LOADED = order;
   $("fitL").style.display = n === 1 ? "" : "none";
