@@ -48,6 +48,7 @@
 <body>
 
 <h1>Template Poster AR</h1>
+<p id="ver" style="margin:-8px 0 10px;font-size:.7rem;opacity:.45">v14</p>
 
 <div class="card">
   <div class="tabs">
@@ -117,6 +118,7 @@ Memories</textarea>
   <label for="labdy">Naik / turun semua tulisan bulan <span id="labdyV">0</span></label>
   <input id="labdy" type="range" min="-30" max="30" step="1" value="0">
   <p class="hint">Geser ke kanan = tulisan turun, ke kiri = naik. Untuk satu foto saja, pakai "Atur foto" di bawah poster.</p>
+  <button type="button" id="labReset" class="chip" style="margin:4px 0 8px">Samakan posisi semua tulisan bulan</button>
 </div>
 
 <div class="card" id="calBox">
@@ -1109,10 +1111,16 @@ function layoutC(g, top) {
 }
 function footerC(g) {
   const T = themeC();
-  g.fillStyle = "rgba(255,255,255,.88)"; rr(g, W / 2 - 290, H - 68, 580, 60, 18); g.fill();
+  g.font = `600 20px ${FUN}`;
+  const lines = wrap(g, $("qrcap").value, 520).filter((l) => l.trim()).slice(0, 2);
+  if (lines.length) {   // kotak putih di belakang tulisan: selebar dan setinggi tulisannya saja
+    const tw = Math.max(...lines.map((l) => g.measureText(l).width));
+    const bw = Math.min(580, tw + 40), by = H - 44 - 22, bh = 22 + 9 + (lines.length - 1) * 24;
+    g.fillStyle = "rgba(255,255,255,.88)"; rr(g, W / 2 - bw / 2, by, bw, bh, Math.min(16, bh / 2)); g.fill();
+  }
   qrFancy(g, W / 2, H - 190, 96, false);
   g.fillStyle = T ? T.ink : "#5b4033"; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.font = `600 20px ${FUN}`;
-  wrap(g, $("qrcap").value, 520).slice(0, 2).forEach((l, k) => g.fillText(l, W / 2, H - 44 + k * 24));
+  lines.forEach((l, k) => g.fillText(l, W / 2, H - 44 + k * 24));
 }
 // themes.js (window.POSTER_THEMES, format objek) diubah ke format yang dipakai renderer ini
 function fromThemesJs(src) {
@@ -1143,6 +1151,12 @@ function syncTitleCtl() {
   $("labdyV").textContent = $("labdy").value;
 }
 ["tsz", "ssz", "labdy"].forEach((id) => $(id).addEventListener("input", () => { syncTitleCtl(); draw(); }));
+// kembalikan posisi semua tulisan bulan ke bawaan tema (slider global dan penyesuaian per foto), foto & ukuran judul tidak berubah
+$("labReset").addEventListener("click", () => {
+  items.forEach((it) => { it.ly = 0; });
+  $("labdy").value = 0;
+  syncTitleCtl(); syncAdj(); draw();
+});
 
 // ----- atur foto: perbesar & geser per foto -----
 function buildAdj() {
