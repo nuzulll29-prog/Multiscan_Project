@@ -53,7 +53,7 @@
   <p id="err"></p>
   <button id="startBtn">Mulai Scan</button>
   <p id="step"></p>
-  <p style="font-size:.7rem;opacity:.4">v12</p>
+  <p style="font-size:.7rem;opacity:.4">v13</p>
 </div>
 
 <div id="hint">Arahkan kamera ke salah satu foto di frame</div>
@@ -290,24 +290,37 @@ function init() {
 
   $("arbox").appendChild(scene);
 
-  // Samakan ukuran video dengan ukuran foto: bidang video dibuat persis seukuran foto,
-  // video diisi penuh dan kelebihannya dipotong rata (kiri-kanan atau atas-bawah).
+  // Samakan ukuran video dengan foto yang tercetak di poster. Target AR adalah foto asli utuh, sedangkan poster hanya
+  // mencetak sebagian foto itu (frames.json: x, y, w, h sebagai pecahan 0..1 dari foto asli). Bidang video dibuat seukuran
+  // bagian itu dan digeser ke posisinya; video diisi penuh dan kelebihannya dipotong rata. Tanpa frames.json = seluruh foto.
+  let frames = null;
   function fitPlane(i) {
     const v = videos[i];
     if (!v.videoWidth) return;
     const comp = ents[i].components["mindar-image-target"];
     const pm = comp && comp.postMatrix;
-    let pa = pm ? pm.elements[13] / pm.elements[12] : NaN; // tinggi / lebar foto
+    let pa = pm ? pm.elements[13] / pm.elements[12] : NaN; // tinggi / lebar foto asli
     const va = v.videoHeight / v.videoWidth;               // tinggi / lebar video
-    if (!isFinite(pa) || pa <= 0) pa = va;                 // cadangan: ikuti rasio video
+    const havePa = isFinite(pa) && pa > 0;
+    if (!havePa) pa = va;                                  // cadangan: ikuti rasio video
+    const f = havePa && frames && frames[i] ? frames[i] : null;
+    const pw = f ? f.w : 1, ph = f ? f.h * pa : pa;        // ukuran bidang (satuan: lebar foto asli = 1)
+    const ra = ph / pw;                                    // tinggi / lebar bidang
     let rx = 1, ry = 1;
-    if (va > pa) ry = pa / va; else rx = va / pa;
+    if (va > ra) ry = ra / va; else rx = va / ra;
+    const px = f ? f.x + f.w / 2 - 0.5 : 0, py = f ? -((f.y + f.h / 2 - 0.5) * pa) : 0;
     const plane = planes[i];
-    plane.setAttribute("geometry", "height", pa);
+    plane.setAttribute("geometry", "width", pw);
+    plane.setAttribute("geometry", "height", ph);
+    plane.setAttribute("position", `${px} ${py} 0`);
     plane.setAttribute("material", "repeat", `${rx} ${ry}`);
     plane.setAttribute("material", "offset", `${(1 - rx) / 2} ${(1 - ry) / 2}`);
-    dbg(`target ${i}: rasio foto ${pa.toFixed(2)}, video ${va.toFixed(2)} (diisi penuh)`);
+    dbg(`target ${i}: foto ${pa.toFixed(2)}, bidang ${pw.toFixed(2)}x${ph.toFixed(2)}${f ? " (bagian tercetak)" : " (seluruh foto)"}, video ${va.toFixed(2)}`);
   }
+  fetch(`${base}/frames.json`, { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d && Array.isArray(d.frames)) { frames = d.frames; videos.forEach((_, i) => fitPlane(i)); } })
+    .catch(() => {});
 
   // ----- logika video -----
   function videoUrl(i) { return `${base}/videos/${pad(i)}.mp4`; }
@@ -398,6 +411,7 @@ function init() {
   function onFound(i) {
     dbg("target " + i + " terlihat");
     found.add(i);
+    fitPlane(i);   // ulangi: pada saat ini matriks target sudah pasti tersedia
     refreshActive();
   }
 
