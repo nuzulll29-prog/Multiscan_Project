@@ -48,7 +48,7 @@
 <body>
 
 <h1>Template Poster AR</h1>
-<p id="ver" style="margin:-8px 0 10px;font-size:.7rem;opacity:.45">v15</p>
+<p id="ver" style="margin:-8px 0 10px;font-size:.7rem;opacity:.45">v16</p>
 
 <div class="card">
   <div class="tabs">
@@ -208,6 +208,7 @@ const MON = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus",
 let INK = "#2b2030";
 const p2 = (n) => String(n).padStart(2, "0");
 let tpl = "A", items = [], qrCv = null, qrFor = "";
+const FRAC = new WeakMap();  // foto -> bagian foto asli yang tergambar di poster (pecahan 0..1), untuk menyamakan ukuran video
 const BLOBS = new WeakMap(); // item -> file/blob sumber fotonya, untuk memuat ulang bitmap bila gagal tergambar
 let adjI = 0; // foto yang sedang diatur (dipakai buildAdj, jadi harus ada sebelum buildItems pertama)
 // dipakai renderer template C; harus ada sebelum setTpl pertama (mis. link ?t=C)
@@ -298,6 +299,7 @@ function cover(g, img, x, y, w, h, o) {
   const cl = (v) => Math.max(-1, Math.min(1, +v || 0));
   const r = Math.max(w / img.width, h / img.height) * z, sw = w / r, sh = h / r;
   const sx = ((img.width - sw) / 2) * (1 - cl(o && o.px)), sy = ((img.height - sh) / 2) * (1 - cl(o && o.py));
+  FRAC.set(img, { x: sx / img.width, y: sy / img.height, w: sw / img.width, h: sh / img.height });
   g.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 function fitText(g, t, maxW, size, fam, wt) {
@@ -949,6 +951,23 @@ async function posterToTarget(pngBlob) {
   if (bmp.close) bmp.close();
   return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.92));
 }
+// Bagian foto asli yang benar-benar tercetak di poster, per foto. Halaman scan memakainya agar video seukuran foto di poster.
+function framesOf(order) {
+  if (ORDER_LOADED !== order) return [];
+  return items.map((it, i) => {
+    if (!it.img || !ORDER_IMGS[i] || it.img !== ORDER_IMGS[i]) return null;   // foto yang diganti manual: tidak cocok dengan target AR
+    const f = FRAC.get(it.img);
+    if (!f) return null;
+    const x = Math.max(0, Math.min(1, f.x)), y = Math.max(0, Math.min(1, f.y));
+    const w = Math.min(f.w, 1 - x), h = Math.min(f.h, 1 - y);
+    return w > 0.02 && h > 0.02 ? { x: +x.toFixed(4), y: +y.toFixed(4), w: +w.toFixed(4), h: +h.toFixed(4) } : null;
+  });
+}
+async function saveFrames(order, pw, frames) {
+  const r = await fetch(WORKER_URL + "/frames-save?order=" + encodeURIComponent(order),
+    { method: "POST", headers: { Authorization: "Bearer " + pw, "Content-Type": "application/json" }, body: JSON.stringify({ frames }) });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || "HTTP " + r.status); }
+}
 $("dl").onclick = async () => {
   const st = { set textContent(v) { $("st").textContent = v; $("st2").textContent = v; } }, btn = $("dl"), order = orderId();
   if (!order) { st.textContent = "ID pesanan belum diisi / tidak valid."; return; }
@@ -965,13 +984,16 @@ $("dl").onclick = async () => {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { if (r.status === 401) sessionStorage.removeItem("hm_pw"); throw new Error(d.error || "Gagal menyimpan (" + r.status + ")"); }
     st.textContent = "Tersimpan di Cloudflare ✓ " + d.key;
-    if ($("fitVid").checked && ORDER_IMG && ORDER_LOADED === order && items.length === 1 && items[0].img === ORDER_IMG) {
-      const lg = COVERLOG.get(items[0].img);
-      // full frame = foto memenuhi (hampir) seluruh kertas; AR lama sudah pas, tidak perlu kompilasi ulang
-      if (!lg || (lg.w >= lg.cw * 0.97 && lg.h >= lg.ch * 0.97)) {
-        st.textContent = "Poster tersimpan ✓ — " + (lg ? "foto sudah full frame" : "ukuran foto tidak terbaca") + ", AR tidak dikompilasi ulang.";
-        btn.disabled = false; return;
-      }
+    const single = $("fitVid").checked && ORDER_IMG && ORDER_LOADED === order && items.length === 1 && items[0].img === ORDER_IMG;
+    const lg = single ? COVERLOG.get(items[0].img) : null;
+    // 1 foto yang tidak full frame: AR dikompilasi ulang dari poster (ukuran video otomatis pas, frames dikosongkan)
+    const recompile = !!(single && lg && !(lg.w >= lg.cw * 0.97 && lg.h >= lg.ch * 0.97));
+    let fmsg = "";
+    try {
+      const fr = recompile ? [null] : framesOf(order);
+      if (fr.length) { await saveFrames(order, pw, fr); if (!recompile) fmsg = " Ukuran video disamakan dengan foto di poster."; }
+    } catch (e) { fmsg = " (Ukuran video belum diatur: " + e.message + ")"; }
+    if (recompile) {
       st.textContent = "Poster tersimpan ✓ — menyiapkan target AR dari poster…";
       const jpg = await posterToTarget(blob);
       st.textContent = "Mengunggah target AR & memulai kompilasi ulang…";
@@ -980,6 +1002,8 @@ $("dl").onclick = async () => {
       const d2 = await r2c.json().catch(() => ({}));
       if (!r2c.ok) throw new Error("Poster sudah tersimpan, tetapi kompilasi ulang gagal: " + (d2.error || r2c.status));
       st.textContent = "Poster tersimpan ✓ dan kompilasi ulang AR dimulai. Tunggu 1–2 menit sebelum scan.";
+    } else {
+      st.textContent = "Poster tersimpan ✓ " + d.key + "." + fmsg;
     }
   } catch (e) { st.textContent = "Belum tersimpan: " + e.message; }
   btn.disabled = false;
@@ -991,7 +1015,7 @@ buildItems();
 draw();
 
 // Buka dengan poster.html?order=HM001 (opsional &t=B): foto, jumlah foto, dan link QR terisi otomatis dari R2
-let ORDER_IMG = null, ORDER_LOADED = "";
+let ORDER_IMG = null, ORDER_LOADED = "", ORDER_IMGS = [];
 async function loadOrder(order) {
   const st = $("st"), r2 = (window.HM_CONFIG && window.HM_CONFIG.r2Base) || "";
   if (!r2 || r2.includes("GANTI")) { st.textContent = "Alamat R2 belum diisi di config.js."; return; }
@@ -1014,7 +1038,7 @@ async function loadOrder(order) {
     Object.assign(items[k], { img: bmp, url: t.toDataURL("image/jpeg", .8) });
     BLOBS.set(items[k], blobs[k]);
   }
-  ORDER_IMG = n === 1 ? items[0].img : null; ORDER_LOADED = order;
+  ORDER_IMG = n === 1 ? items[0].img : null; ORDER_LOADED = order; ORDER_IMGS = items.map((it) => it.img);
   $("fitL").style.display = n === 1 ? "" : "none";
   st.textContent = n + " foto dimuat otomatis dari order " + order + ".";
   buildItems();
@@ -1147,7 +1171,7 @@ function layoutC(g, top) {
     if (!it) return;
     if (it.img) {
       g.save(); rr(g, x * k, y * k, w * k, (h + ext) * k, Math.min(w, h) * .09 * k); g.clip();
-      cover(g, it.img, x * k, y * k, w * k, (h + ext) * k, it); g.restore();
+      cover(g, it.img, x * k, y * k, w * k, (h + ext) * k, it); { const fr = FRAC.get(it.img); if (fr) fr.h *= h / (h + ext); } g.restore();
       if (ok) g.drawImage(im, x - 30, y + h, w + 60, 90, (x - 30) * k, (y + h) * k, (w + 60) * k, 90 * k); // pita dari latar ditempel lagi di atas foto
     }
     const big = i === 12, s = (big ? T.labBig : T.labSize) * k, lab = String(it.cap || "");
