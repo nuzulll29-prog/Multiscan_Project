@@ -53,7 +53,7 @@
   <p id="err"></p>
   <button id="startBtn">Mulai Scan</button>
   <p id="step"></p>
-  <p style="font-size:.7rem;opacity:.4">v16</p>
+  <p style="font-size:.7rem;opacity:.4">v17</p>
 </div>
 
 <div id="hint">Arahkan kamera ke salah satu foto di frame</div>
@@ -386,16 +386,27 @@ function init() {
     plane.setAttribute("material", "offset", `${(1 - rx) / 2} ${(1 - ry) / 2}`);
     dbg(`target ${i}: foto ${s.pa.toFixed(2)}${s.havePa ? "" : " (matriks belum ada)"}, bidang ${s.pw.toFixed(2)}x${s.ph.toFixed(2)}${s.f ? " (bagian tercetak)" : " (seluruh foto)"}, video ${va.toFixed(2)}`);
   }
-  fetch(`${base}/frames.json`, { cache: "no-store" })
-    .then((r) => { dbg("frames.json -> " + r.status + (USE_FRAMES ? "" : " (dimatikan: &frames=0)")); return r.ok ? r.json() : null; })
-    .then((d) => {
-      if (USE_FRAMES && d && Array.isArray(d.frames)) {
-        frames = d.frames;
-        dbg("frames.json: " + frames.filter(Boolean).length + " dari " + frames.length + " foto punya bagian tercetak");
-        videos.forEach((_, i) => fitPlane(i));
-      }
-    })
-    .catch((e) => dbg("frames.json gagal: " + e.message));
+  // frames.json diambil dengan percobaan ulang: jaringan lemah yang gagal sekali tidak boleh membuat video
+  // selamanya tampil sebesar foto asli. Dicoba lagi saat foto terlihat selama frames belum ada.
+  let framesTry = 0, framesBusy = false, framesDone = false;
+  function loadFrames() {
+    if (!USE_FRAMES || framesDone || framesBusy || framesTry >= 5) return;
+    framesBusy = true; framesTry++;
+    fetch(`${base}/frames.json`, { cache: "no-store" })
+      .then((r) => { dbg("frames.json -> " + r.status + " (percobaan " + framesTry + ")"); if (r.status === 404) framesDone = true; return r.ok ? r.json() : null; })
+      .then((d) => {
+        if (d && Array.isArray(d.frames)) {
+          framesDone = true;
+          frames = d.frames;
+          dbg("frames.json: " + frames.filter(Boolean).length + " dari " + frames.length + " foto punya bagian tercetak");
+          videos.forEach((_, i) => fitPlane(i));
+        }
+      })
+      .catch((e) => dbg("frames.json gagal: " + e.message))
+      .then(() => { framesBusy = false; if (!framesDone && framesTry < 5) setTimeout(loadFrames, 1500 * framesTry); });
+  }
+  if (!USE_FRAMES) dbg("frames.json dimatikan: &frames=0");
+  loadFrames();
 
   // ----- logika video -----
   function videoUrl(i) { return `${base}/videos/${pad(i)}.mp4`; }
@@ -486,6 +497,7 @@ function init() {
   function onFound(i) {
     dbg("target " + i + " terlihat");
     found.add(i);
+    loadFrames();  // coba ambil frames.json lagi kalau tadi gagal
     fitPlane(i);   // juga memperbarui kotak diagnosis   // ulangi: pada saat ini matriks target sudah pasti tersedia
     refreshActive();
   }
