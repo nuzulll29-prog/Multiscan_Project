@@ -53,7 +53,7 @@
   <p id="err"></p>
   <button id="startBtn">Mulai Scan</button>
   <p id="step"></p>
-  <p style="font-size:.7rem;opacity:.4">v13</p>
+  <p style="font-size:.7rem;opacity:.4">v16</p>
 </div>
 
 <div id="hint">Arahkan kamera ke salah satu foto di frame</div>
@@ -92,6 +92,40 @@ const startEl = $("start"), startBtn = $("startBtn"), errEl = $("err"),
 
 // Mode debug: buka link dengan &debug=1 untuk melihat log langsung di layar
 const DEBUG = params.get("debug") === "1";
+// Penyetelan pelacakan lewat alamat, untuk uji coba tanpa mengunggah ulang:
+//   &beta=...  makin besar makin cepat mengikuti gerakan HP (bawaan 0.005 = sangat halus tapi tertinggal)
+//   &cf=...    makin kecil makin halus saat HP diam (bawaan 0.0005)
+//   &miss=...  berapa lama pelacakan bertahan saat foto sesaat tak terbaca (bawaan 10)
+//   &frames=0  matikan penyesuaian ukuran video ke bagian foto yang tercetak (frames.json)
+const TUNE_CF = parseFloat(params.get("cf")) || 0.0005;
+const TUNE_BETA = parseFloat(params.get("beta")) || 0.005;
+const TUNE_MISS = parseInt(params.get("miss"), 10) || 10;
+const USE_FRAMES = params.get("frames") !== "0";
+//   &cam=480|720|1080|auto  resolusi kamera (bawaan 720). "auto" = seperti sebelumnya (pilihan browser, biasanya 640x480, terlalu kecil untuk foto kecil di poster)
+//   &track=1|2         jumlah foto yang dilacak bersamaan (bawaan 1: lebih ringan dan tidak berpindah-pindah antar foto)
+const CAM = params.get("cam") === "auto" ? null : { "480": [640, 480], "720": [1280, 720], "1080": [1920, 1080] }[params.get("cam")] || [1280, 720];
+const TRACK = params.get("track") === "2" ? 2 : 1;
+// MindAR meminta kamera tanpa menyebut resolusi (di Android hasilnya 640x480). Pasang batasan resolusi dan fokus lanjutan
+// pada permintaan kamera belakang itu. "ideal" tidak pernah membuat permintaan gagal; dipakai yang terdekat.
+(function patchCamera() {
+  const md = navigator.mediaDevices;
+  if (!CAM || !md || !md.getUserMedia) return;
+  const orig = md.getUserMedia.bind(md);
+  md.getUserMedia = (c) => {
+    if (c && c.video && typeof c.video === "object" && c.video.facingMode) {
+      const portrait = window.innerHeight > window.innerWidth, long = CAM[0], short = CAM[1];
+      c = Object.assign({}, c, {
+        video: Object.assign({}, c.video, {
+          width: { ideal: portrait ? short : long }, height: { ideal: portrait ? long : short },
+          frameRate: { ideal: 30 }, advanced: [{ focusMode: "continuous" }],
+        }),
+      });
+    }
+    return orig(c);
+  };
+})();
+//   &box=1     gambar kotak merah muda seukuran bidang video di atas foto (untuk memeriksa ukuran & posisi)
+const BOX = params.get("box") === "1";
 const dbgEl = $("dbg");
 function dbg(msg) {
   if (!DEBUG) return;
@@ -145,15 +179,25 @@ async function loadLibs() {
   ], () => !!window.MINDAR);
 }
 
-// Hitung jumlah foto dari video yang ada di R2 (01.mp4, 02.mp4, ...), berhenti di nomor pertama yang tidak ada.
+// Hitung jumlah foto dari video yang ada di R2 (01.mp4, 02.mp4, ...): nomor tertinggi yang ada.
+// Satu permintaan HEAD yang kebetulan gagal tidak boleh menghilangkan video terakhir (mis. foto ke-13 / "32 bulan"),
+// jadi yang gagal di sekitar rentang yang ada diulang, dan bila semuanya gagal pengecekan diulang dari awal.
 async function detectCount(base) {
   const MAX = 24;
-  const checks = await Promise.all(Array.from({ length: MAX }, (_, i) =>
-    fetch(`${base}/videos/${pad(i)}.mp4`, { method: "HEAD", cache: "no-store" })
-      .then((r) => r.ok).catch(() => false)));
-  let n = 0;
-  while (n < MAX && checks[n]) n++;
-  return n;
+  const head = (i) => fetch(`${base}/videos/${pad(i)}.mp4`, { method: "HEAD", cache: "no-store" }).then((r) => r.ok).catch(() => false);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let checks = await Promise.all(Array.from({ length: MAX }, (_, i) => head(i)));
+  for (let round = 0; ; round++) {
+    const last = checks.lastIndexOf(true);
+    if (round >= (last < 0 ? 3 : 2)) break;                                    // belum ada yang berhasil: sampai 3 putaran ulang, selain itu 2
+    const todo = checks.map((ok, i) => !ok && (last < 0 || i <= last + 2));   // semua bila belum ada yang berhasil
+    if (!todo.some(Boolean)) break;
+    await sleep(250);
+    checks = await Promise.all(checks.map((ok, i) => (todo[i] ? head(i) : ok)));
+  }
+  const last = checks.lastIndexOf(true);
+  dbg("video terdeteksi: " + (checks.map((ok, i) => (ok ? pad(i) : "")).filter(Boolean).join(",") || "tidak ada"));
+  return last + 1;
 }
 
 async function bootstrap() {
@@ -212,6 +256,7 @@ function init() {
   const base = `${R2_BASE}/orders/${encodeURIComponent(ORDER)}`;
   const videos = [];        // elemen <video> per target
   const planes = [];        // plane A-Frame per target
+  const boxes = [];         // kotak diagnosis (&box=1)
   const found = new Set();  // target yang sedang terlihat
   const loadedOrder = [];   // urutan video yang sudah dimuat (LRU)
   const ents = [];          // entity target per index
@@ -226,8 +271,9 @@ function init() {
   // ----- scene -----
   const scene = document.createElement("a-scene");
   scene.setAttribute("mindar-image",
-    `imageTargetSrc: ${base}/mind/targets.mind; autoStart: false; maxTrack: 2; ` +
-    `uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 10; warmupTolerance: 5;`);
+    `imageTargetSrc: ${base}/mind/targets.mind; autoStart: false; maxTrack: ${TRACK}; ` +
+    `uiLoading: no; uiScanning: no; uiError: no; filterMinCF: ${TUNE_CF}; filterBeta: ${TUNE_BETA}; missTolerance: ${TUNE_MISS}; warmupTolerance: 5;`);
+  dbg(`pelacakan: cf=${TUNE_CF} beta=${TUNE_BETA} miss=${TUNE_MISS} frames=${USE_FRAMES} track=${TRACK} kamera=${CAM ? CAM[0] + "x" + CAM[1] : "auto"}`);
   scene.setAttribute("color-space", "sRGB");
   scene.setAttribute("vr-mode-ui", "enabled: false");
   scene.setAttribute("device-orientation-permission-ui", "enabled: false");
@@ -254,6 +300,14 @@ function init() {
     const ent = document.createElement("a-entity");
     ent.setAttribute("mindar-image-target", `targetIndex: ${i}`);
 
+    if (BOX) {
+      const box = document.createElement("a-entity");
+      box.setAttribute("geometry", "primitive: plane; width: 1; height: 0.75");
+      box.setAttribute("material", "shader: flat; color: #ff2d95; opacity: 0.35; transparent: true; side: double");
+      box.setAttribute("position", "0 0 0.003");
+      ent.appendChild(box);
+      boxes.push(box);
+    }
     const plane = document.createElement("a-entity");
     plane.setAttribute("geometry", "primitive: plane; width: 1; height: 0.75");
     plane.setAttribute("material", `shader: flat; src: #v${i}; transparent: true`);
@@ -294,33 +348,54 @@ function init() {
   // mencetak sebagian foto itu (frames.json: x, y, w, h sebagai pecahan 0..1 dari foto asli). Bidang video dibuat seukuran
   // bagian itu dan digeser ke posisinya; video diisi penuh dan kelebihannya dipotong rata. Tanpa frames.json = seluruh foto.
   let frames = null;
-  function fitPlane(i) {
-    const v = videos[i];
-    if (!v.videoWidth) return;
+  // Ukuran & posisi bidang untuk target i (satuan: lebar foto asli = 1). Tanpa frames = seluruh foto.
+  function planeSpec(i, va) {
     const comp = ents[i].components["mindar-image-target"];
     const pm = comp && comp.postMatrix;
-    let pa = pm ? pm.elements[13] / pm.elements[12] : NaN; // tinggi / lebar foto asli
-    const va = v.videoHeight / v.videoWidth;               // tinggi / lebar video
+    let pa = pm ? pm.elements[13] / pm.elements[12] : NaN;  // tinggi / lebar foto asli
     const havePa = isFinite(pa) && pa > 0;
-    if (!havePa) pa = va;                                  // cadangan: ikuti rasio video
+    if (!havePa) pa = va || 0.75;                           // cadangan: ikuti rasio video
     const f = havePa && frames && frames[i] ? frames[i] : null;
-    const pw = f ? f.w : 1, ph = f ? f.h * pa : pa;        // ukuran bidang (satuan: lebar foto asli = 1)
-    const ra = ph / pw;                                    // tinggi / lebar bidang
+    return {
+      pa, havePa, f,
+      pw: f ? f.w : 1, ph: f ? f.h * pa : pa,
+      px: f ? f.x + f.w / 2 - 0.5 : 0, py: f ? -((f.y + f.h / 2 - 0.5) * pa) : 0,
+    };
+  }
+  function fitBox(i) {
+    if (!BOX || !boxes[i]) return;
+    const s = planeSpec(i, 0.75);
+    boxes[i].setAttribute("geometry", "width", s.pw);
+    boxes[i].setAttribute("geometry", "height", s.ph);
+    boxes[i].setAttribute("position", `${s.px} ${s.py} 0.003`);
+  }
+  function fitPlane(i) {
+    const v = videos[i];
+    fitBox(i);
+    if (!v.videoWidth) return;
+    const va = v.videoHeight / v.videoWidth;               // tinggi / lebar video
+    const s = planeSpec(i, va);
+    const ra = s.ph / s.pw;                                // tinggi / lebar bidang
     let rx = 1, ry = 1;
     if (va > ra) ry = ra / va; else rx = va / ra;
-    const px = f ? f.x + f.w / 2 - 0.5 : 0, py = f ? -((f.y + f.h / 2 - 0.5) * pa) : 0;
     const plane = planes[i];
-    plane.setAttribute("geometry", "width", pw);
-    plane.setAttribute("geometry", "height", ph);
-    plane.setAttribute("position", `${px} ${py} 0`);
+    plane.setAttribute("geometry", "width", s.pw);
+    plane.setAttribute("geometry", "height", s.ph);
+    plane.setAttribute("position", `${s.px} ${s.py} 0`);
     plane.setAttribute("material", "repeat", `${rx} ${ry}`);
     plane.setAttribute("material", "offset", `${(1 - rx) / 2} ${(1 - ry) / 2}`);
-    dbg(`target ${i}: foto ${pa.toFixed(2)}, bidang ${pw.toFixed(2)}x${ph.toFixed(2)}${f ? " (bagian tercetak)" : " (seluruh foto)"}, video ${va.toFixed(2)}`);
+    dbg(`target ${i}: foto ${s.pa.toFixed(2)}${s.havePa ? "" : " (matriks belum ada)"}, bidang ${s.pw.toFixed(2)}x${s.ph.toFixed(2)}${s.f ? " (bagian tercetak)" : " (seluruh foto)"}, video ${va.toFixed(2)}`);
   }
   fetch(`${base}/frames.json`, { cache: "no-store" })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d) => { if (d && Array.isArray(d.frames)) { frames = d.frames; videos.forEach((_, i) => fitPlane(i)); } })
-    .catch(() => {});
+    .then((r) => { dbg("frames.json -> " + r.status + (USE_FRAMES ? "" : " (dimatikan: &frames=0)")); return r.ok ? r.json() : null; })
+    .then((d) => {
+      if (USE_FRAMES && d && Array.isArray(d.frames)) {
+        frames = d.frames;
+        dbg("frames.json: " + frames.filter(Boolean).length + " dari " + frames.length + " foto punya bagian tercetak");
+        videos.forEach((_, i) => fitPlane(i));
+      }
+    })
+    .catch((e) => dbg("frames.json gagal: " + e.message));
 
   // ----- logika video -----
   function videoUrl(i) { return `${base}/videos/${pad(i)}.mp4`; }
@@ -411,7 +486,7 @@ function init() {
   function onFound(i) {
     dbg("target " + i + " terlihat");
     found.add(i);
-    fitPlane(i);   // ulangi: pada saat ini matriks target sudah pasti tersedia
+    fitPlane(i);   // juga memperbarui kotak diagnosis   // ulangi: pada saat ini matriks target sudah pasti tersedia
     refreshActive();
   }
 
@@ -542,6 +617,7 @@ function init() {
   });
   scene.addEventListener("arReady", () => {
     dbg("event arReady");
+    try { const sv = scene.systems["mindar-image-system"].video; dbg(`kamera sebenarnya: ${sv.videoWidth}x${sv.videoHeight}`); } catch (_) {}
     [500, 3000, 7000].forEach((t) => setTimeout(snapshot, t));
     setStep("");
     startEl.style.display = "none";
@@ -606,3 +682,4 @@ function init() {
 </script>
 </body>
 </html>
+
