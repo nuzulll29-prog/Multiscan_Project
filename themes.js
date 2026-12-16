@@ -599,9 +599,11 @@ window.POSTER_THEMES = {
     "color": "#45210c"
    },
    "qr": {
-    "cx": 512,
-    "cy": 1400,
-    "size": 120
+    "cx": 513,
+    "cy": 985,
+    "size": 90,
+    "pad": 8,
+    "plain": true
    },
    "tf": "\"Fredoka\",system-ui,sans-serif",
    "sf": "\"Pacifico\",\"Segoe Script\",cursive",
@@ -621,7 +623,7 @@ window.POSTER_THEMES = {
      },
      {
       "cx": 516,
-      "cy": 936,
+      "cy": 929,
       "w": 160
      },
      {
