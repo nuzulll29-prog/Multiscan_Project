@@ -1280,7 +1280,12 @@ function footerC(g) {
     const bw = Math.min(580, tw + 40), by = H - 44 - 22, bh = 22 + 9 + (lines.length - 1) * 24;
     g.fillStyle = "rgba(255,255,255,.88)"; rr(g, W / 2 - bw / 2, by, bw, bh, Math.min(16, bh / 2)); g.fill();
   }
-  qrFancy(g, W / 2, H - 190, 96, false);
+  if (T && T.qr && T.qr.plain) {   // QR tetap di posisi tema (mis. di tengah kotak ikon), tanpa kotak dekorasi besar
+    const kk = W / T.w, q = T.qr, sz = q.size * kk, pd = (q.pad || 8) * kk;
+    g.save(); g.shadowColor = "rgba(60,40,30,.2)"; g.shadowBlur = 10; g.shadowOffsetY = 3;
+    g.fillStyle = "#ffffff"; rr(g, q.cx * kk - sz / 2 - pd, q.cy * kk - sz / 2 - pd, sz + 2 * pd, sz + 2 * pd, 14 * kk); g.fill(); g.restore();
+    if (qrCv) g.drawImage(qrCv, q.cx * kk - sz / 2, q.cy * kk - sz / 2, sz, sz);
+  } else qrFancy(g, W / 2, H - 190, 96, false);
   g.fillStyle = T ? T.ink : "#5b4033"; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.font = `600 20px ${FUN}`;
   lines.forEach((l, k) => g.fillText(l, W / 2, H - 44 + k * 24));
 }
