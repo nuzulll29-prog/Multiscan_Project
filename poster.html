@@ -108,6 +108,15 @@ Memories</textarea>
   <p class="hint" id="st"></p>
 </div>
 
+<div class="card" id="infoBox" style="display:none">
+  <h3 style="margin:0 0 6px">Info kelahiran</h3>
+  <label for="i_date">Tanggal lahir</label><input id="i_date" placeholder="21 Jan 2025">
+  <label for="i_wt">Berat badan</label><input id="i_wt" placeholder="2.98 KG">
+  <label for="i_time">Jam lahir</label><input id="i_time" placeholder="12:45 PM">
+  <label for="i_par">Nama orang tua</label><input id="i_par" placeholder="Suresh &amp; Mangla">
+  <label for="i_hos">Tempat lahir</label><input id="i_hos" placeholder="GLA Hospital Medan">
+  <label for="i_blood">Golongan darah</label><input id="i_blood" placeholder="AB+">
+</div>
 <div class="card" id="themeBox" style="display:none">
   <label for="theme">Tema</label>
   <select id="theme"><option value="teddy">Beruang (krem)</option><option value="safari">Safari (hijau)</option></select>
@@ -790,6 +799,7 @@ function render(g, S) {
     blob(g, 0, 0, 260, 170, "rgba(214,196,170,.45)");
     blob(g, W, H, 300, 170, "rgba(214,196,170,.45)");
   }
+  { const Tn = tpl === "C" ? themeC() : null; $("infoBox").style.display = Tn && Tn.info ? "" : "none"; }
   if (tpl === "C") botanical(g);
   const top = header(g);
   if (tpl === "A") layoutA(g, top); else if (tpl === "C") layoutC(g, top); else if (tpl === "D") layoutD(g); else layoutB(g, top);
@@ -1112,12 +1122,13 @@ function collect() {
     gtext: GL.map((l) => l.t).join("\n"), glines: GL.map((l) => ({ t: l.t, s: l.s })), gfont: v("gfont"), gauto: $("gauto").checked, galign: v("galign"), gcolor: v("gcolor"),
     calOn: $("calOn").checked, ctitle: v("ctitle"), cmonth: v("cmonth"), cday: v("cday"),
     tsz: +$("tsz").value, ssz: +$("ssz").value, labdy: +$("labdy").value, qrdx: +$("qrdx").value, qrdy: +$("qrdy").value,
+    i_date: v("i_date"), i_wt: v("i_wt"), i_time: v("i_time"), i_par: v("i_par"), i_hos: v("i_hos"), i_blood: v("i_blood"),
     items: items.slice(0, count()).map(({ img, url, ...rest }) => rest) };
 }
 function applySettings(s) {
   if (!s || !s.items) return;
   if (s.tpl && s.tpl !== tpl) setTpl(s.tpl);
-  ["title", "sub", "side", "foot", "qrcap", "qrsub", "ctitle", "cmonth", "cday"].forEach((k) => { if (s[k] != null) $(k).value = s[k]; });
+  ["title", "sub", "side", "foot", "qrcap", "qrsub", "ctitle", "cmonth", "cday", "i_date", "i_wt", "i_time", "i_par", "i_hos", "i_blood"].forEach((k) => { if (s[k] != null) $(k).value = s[k]; });
   ["gfont", "galign", "gcolor"].forEach((k) => { if (s[k] != null) $(k).value = s[k]; });
   { const a = Array.isArray(s.glines) && s.glines.length ? s.glines
       : s.gtext ? String(s.gtext).split("\n").filter(Boolean).map((t, i) => ({ t, s: parseInt(s.gsize, 10) || (i ? 40 : 64) })) : null;
@@ -1230,6 +1241,35 @@ function layoutC(g, top) {
     g.fillStyle = T.txt; g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(lab, T.labels[i][0] * k, (T.labels[i][1] + (+it.ly || 0) + labDy()) * k + fs * .06);
   });
+  infoC(g, T, k);
+}
+function infoC(g, T, k) {
+  const I = T.info;
+  if (!I) return;
+  const val = (id) => String($(id).value || "").trim();
+  const fit = (txt, cx, cy, maxW, fs, lines) => {
+    g.font = `600 ${fs * k}px ${FUN}`;
+    let ls = wrap(g, txt, maxW * k).filter((l) => l.trim()).slice(0, lines);
+    while (fs > 12 && ls.some((l) => g.measureText(l).width > maxW * k * 1.02)) { fs -= 1; g.font = `600 ${fs * k}px ${FUN}`; }
+    const lh = fs * 1.2 * k, y0 = cy * k - ((ls.length - 1) * lh) / 2;
+    g.fillStyle = T.ink; g.textAlign = "center"; g.textBaseline = "middle";
+    ls.forEach((l, i) => g.fillText(l, cx * k, y0 + i * lh));
+  };
+  const date = val("i_date");
+  if (date) {
+    fit(date, I.cap[0].cx, I.cap[0].cy, I.cap[0].w, I.fs, 1);
+    const m = date.match(/(\d{1,2})\s+([A-Za-z\u00C0-\u024F]+)/);
+    if (m) {
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.font = `700 ${I.monthFs * k}px ${FUN}`; g.fillStyle = "#ffffff";
+      g.fillText(m[2].slice(0, 3).toUpperCase(), I.calCx * k, I.monthCy * k);
+      g.font = `700 ${I.dayFs * k}px ${FUN}`; g.fillStyle = T.ink;
+      g.fillText(String(+m[1]), I.calCx * k, I.dayCy * k);
+    }
+  }
+  [["i_wt", 1, 1], ["i_time", 2, 1], ["i_par", 3, 2], ["i_hos", 4, 2], ["i_blood", 5, 1]].forEach(([id, j, ln]) => {
+    const t = val(id); if (t) fit(t, I.cap[j].cx, I.cap[j].cy, I.cap[j].w, I.fs, ln);
+  });
 }
 function footerC(g) {
   const T = themeC();
@@ -1254,7 +1294,7 @@ function fromThemesJs(src) {
       id, nama: t.name, bg: t.bg, mask: t.mask, w: t.w, h: t.h,
       slots: t.slots.map((r) => [r.x, r.y, r.w, r.h]),
       labels: t.labels.map((l) => [l.cx, l.cy]),
-      title: box(t.title), sub: box(t.sub), qr: t.qr,
+      title: box(t.title), sub: box(t.sub), qr: t.qr, info: t.info || null,
       ink: t.title.color, txt: t.labels[0].color,
       labSize: Math.round(hs[hs.length >> 1] * 1.2), labBig: Math.round(t.labels[12].h * 1.2),
       tfont: /serif/i.test(t.tf) && !/sans-serif/i.test(t.tf.split(",")[0]) ? "serif" : "sans",
@@ -1343,6 +1383,7 @@ $("cv").addEventListener("click", (e) => {
 if (window.POSTER_THEMES) { THEMES = fromThemesJs(window.POSTER_THEMES); fillThemes(); draw(); }
 else fetch("themes.json").then((r) => r.json()).then((d) => { THEMES = d; fillThemes(); draw(); }).catch(() => {});
 $("theme").addEventListener("change", draw);
+["i_date", "i_wt", "i_time", "i_par", "i_hos", "i_blood"].forEach((id) => $(id).addEventListener("input", draw));
 Promise.all([document.fonts.load("600 40px Fredoka"), document.fonts.load("40px Pacifico")]).then(draw).catch(() => {});
 
 </script>
