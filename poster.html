@@ -799,7 +799,8 @@ function render(g, S) {
     blob(g, 0, 0, 260, 170, "rgba(214,196,170,.45)");
     blob(g, W, H, 300, 170, "rgba(214,196,170,.45)");
   }
-  { const Tn = tpl === "C" ? themeC() : null; $("infoBox").style.display = Tn && Tn.info ? "" : "none"; }
+  { const Tn = tpl === "C" ? themeC() : null; $("infoBox").style.display = Tn && Tn.info ? "" : "none";
+    ["i_date", "i_wt", "i_time", "i_par", "i_hos", "i_blood"].forEach((id) => { const on = !Tn || !Tn.info || !!Tn.info.cap[id]; $(id).style.display = on ? "" : "none"; const lb = document.querySelector(`label[for="${id}"]`); if (lb) lb.style.display = on ? "" : "none"; }); }
   if (tpl === "C") botanical(g);
   const top = header(g);
   if (tpl === "A") layoutA(g, top); else if (tpl === "C") layoutC(g, top); else if (tpl === "D") layoutD(g); else layoutB(g, top);
@@ -1257,7 +1258,7 @@ function infoC(g, T, k) {
   };
   const date = val("i_date");
   if (date) {
-    fit(date, I.cap[0].cx, I.cap[0].cy, I.cap[0].w, I.fs, 1);
+    fit(date, I.cap.i_date.cx, I.cap.i_date.cy, I.cap.i_date.w, I.fs, 1);
     const m = date.match(/(\d{1,2})\s+([A-Za-z\u00C0-\u024F]+)/);
     if (m) {
       g.textAlign = "center"; g.textBaseline = "middle";
@@ -1267,14 +1268,14 @@ function infoC(g, T, k) {
       g.fillText(String(+m[1]), I.calCx * k, I.dayCy * k);
     }
   }
-  [["i_wt", 1, 1], ["i_time", 2, 1], ["i_par", 3, 2], ["i_hos", 4, 2], ["i_blood", 5, 1]].forEach(([id, j, ln]) => {
-    const t = val(id); if (t) fit(t, I.cap[j].cx, I.cap[j].cy, I.cap[j].w, I.fs, ln);
+  [["i_wt", 1], ["i_time", 1], ["i_par", 2], ["i_hos", 2], ["i_blood", 1]].forEach(([id, ln]) => {
+    const t = val(id), c = I.cap[id]; if (t && c) fit(t, c.cx, c.cy, c.w, I.fs, ln);
   });
 }
 function footerC(g) {
   const T = themeC();
   g.font = `600 20px ${FUN}`;
-  const lines = wrap(g, $("qrcap").value, 520).filter((l) => l.trim()).slice(0, 2);
+  const lines = T && T.qr && T.qr.plain ? [] : wrap(g, $("qrcap").value, 520).filter((l) => l.trim()).slice(0, 2);   // tema dengan QR di dalam kotak ikon: tanpa teks di dasar poster
   if (lines.length) {   // kotak putih di belakang tulisan: selebar dan setinggi tulisannya saja
     const tw = Math.max(...lines.map((l) => g.measureText(l).width));
     const bw = Math.min(580, tw + 40), by = H - 44 - 22, bh = 22 + 9 + (lines.length - 1) * 24;
@@ -1285,6 +1286,11 @@ function footerC(g) {
     g.save(); g.shadowColor = "rgba(60,40,30,.2)"; g.shadowBlur = 10; g.shadowOffsetY = 3;
     g.fillStyle = "#ffffff"; rr(g, q.cx * kk - sz / 2 - pd, q.cy * kk - sz / 2 - pd, sz + 2 * pd, sz + 2 * pd, 14 * kk); g.fill(); g.restore();
     if (qrCv) g.drawImage(qrCv, q.cx * kk - sz / 2, q.cy * kk - sz / 2, sz, sz);
+    if (q.label) {
+      g.font = `600 ${q.label.fs * kk}px ${FUN}`; g.fillStyle = T.ink; g.textAlign = "center"; g.textBaseline = "middle";
+      const ls = q.label.text.split("\n"), lh = q.label.fs * 1.2 * kk;
+      ls.forEach((l, i) => g.fillText(l, q.cx * kk, q.label.cy * kk - ((ls.length - 1) * lh) / 2 + i * lh));
+    }
   } else qrFancy(g, W / 2, H - 190, 96, false);
   g.fillStyle = T ? T.ink : "#5b4033"; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.font = `600 20px ${FUN}`;
   lines.forEach((l, k) => g.fillText(l, W / 2, H - 44 + k * 24));
